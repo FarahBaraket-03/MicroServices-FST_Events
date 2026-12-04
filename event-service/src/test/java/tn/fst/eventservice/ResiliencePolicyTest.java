@@ -12,7 +12,7 @@ import org.springframework.boot.autoconfigure.EnableAutoConfiguration;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.context.annotation.Import;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
-import tn.fst.shared.Models.*;
+import tn.fst.shared.dto.*;
 
 @SpringBootTest(
     classes = ResiliencePolicyTest.TestApp.class,

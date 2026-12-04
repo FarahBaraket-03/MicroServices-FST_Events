@@ -1,7 +1,7 @@
 package tn.fst.eventservice;
 
 import jakarta.persistence.*;
-import tn.fst.shared.Models.BookingChange;
+import tn.fst.shared.dto.BookingChange;
 import java.time.LocalDate;
 import java.util.UUID;
 

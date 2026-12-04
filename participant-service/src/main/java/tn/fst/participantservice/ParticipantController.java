@@ -5,7 +5,7 @@ import java.util.*;
 import org.springframework.http.HttpStatus;
 import org.springframework.web.bind.annotation.*;
 import org.springframework.web.server.ResponseStatusException;
-import tn.fst.shared.Models.*;
+import tn.fst.shared.dto.*;
 
 @RestController
 @RequestMapping("/participants")
@@ -17,29 +17,29 @@ public class ParticipantController {
   }
 
   @GetMapping
-  public List<ParticipantView> all(@RequestParam(required = false) Set<Long> ids) {
+  public List<ParticipantResponse> all(@RequestParam(required = false) Set<Long> ids) {
     return (ids == null ? repository.findAll() : repository.findAllById(ids))
-        .stream().map(Participant::view).toList();
+        .stream().map(ParticipantMapper::toResponse).toList();
   }
 
   @GetMapping("/{id}")
-  public ParticipantView get(@PathVariable Long id) {
-    return find(id).view();
+  public ParticipantResponse get(@PathVariable Long id) {
+    return ParticipantMapper.toResponse(find(id));
   }
 
   @PostMapping
   @ResponseStatus(HttpStatus.CREATED)
-  public ParticipantView create(@Valid @RequestBody ParticipantInput input) {
+  public ParticipantResponse create(@Valid @RequestBody ParticipantRequest input) {
     Participant p = new Participant();
-    p.update(input);
-    return repository.save(p).view();
+    ParticipantMapper.apply(input, p);
+    return ParticipantMapper.toResponse(repository.save(p));
   }
 
   @PutMapping("/{id}")
-  public ParticipantView update(@PathVariable Long id, @Valid @RequestBody ParticipantInput input) {
+  public ParticipantResponse update(@PathVariable Long id, @Valid @RequestBody ParticipantRequest input) {
     Participant p = find(id);
-    p.update(input);
-    return repository.save(p).view();
+    ParticipantMapper.apply(input, p);
+    return ParticipantMapper.toResponse(repository.save(p));
   }
 
   @DeleteMapping("/{id}")

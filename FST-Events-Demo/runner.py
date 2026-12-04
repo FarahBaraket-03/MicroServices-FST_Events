@@ -19,7 +19,8 @@ ADDR = '127.0.0.1:8787'
 TOKEN = secrets.token_urlsafe(32)
 GW = 'http://127.0.0.1:8090/api'
 LOG = 'http://127.0.0.1:8092'
-CASES = ['normal', 'balance', 'down', 'slow', 'invalid', 'url', 'db', 'limit', 'cqrs']
+EVT = 'http://127.0.0.1:8093'
+CASES = ['normal', 'balance', 'down', 'slow', 'invalid', 'url', 'db', 'breaker', 'limit', 'cqrs']
 lock = threading.Lock()
 state = dict(busy=False, rows=[], active='', phase='Prêt')
 ids = {}
@@ -88,10 +89,11 @@ def wait_for(fetch, predicate, label, seconds=120):
 
 def stats(degraded=False):
     def valid(code, obj):
-        expected = None if degraded else 50
+        # Degraded: the fallback serves the cached cost (50) for 2 min, then no cost at all.
+        expected = (None, 50) if degraded else (50,)
         return (code == 200 and isinstance(obj, dict) and obj.get('degraded') is degraded
                 and obj.get('nbParticipants') == 1 and 'coutLogistiqueReservee' in obj
-                and obj['coutLogistiqueReservee'] == expected)
+                and obj['coutLogistiqueReservee'] in expected)
     return wait_for(lambda: request(f"{GW}/event-stats/{ids['eventId']}"), valid,
                     'Statistiques partielles' if degraded else 'Statistiques complètes')
 
@@ -112,6 +114,106 @@ def checked(url, method, expected, data=None):
     return body
 
 
+def metric(series, /, **labels):
+    """Sum of one Micrometer series scraped from the Event Service, as Prometheus sees it."""
+    try:
+        with urlopen(EVT + '/actuator/prometheus', timeout=10) as r:
+            text = r.read().decode()
+    except (OSError, URLError) as err:
+        raise RuntimeError('Actuator Prometheus indisponible : ' + str(err))
+    total = 0.0
+    for line in text.splitlines():
+        if line.startswith(series + "{") and all(f'{k}="{v}"' in line for k, v in labels.items()):
+            total += float(line.rsplit(' ', 1)[1])
+    return total
+
+
+def counters():
+    return dict(fallbacks=metric('events_fallback_total', dependency='logistics-service'),
+                retries=metric('resilience4j_retry_calls_total', name='logisticsRead', kind='failed_with_retry'),
+                degraded=metric('events_stats_degraded_total', dependency='logistics-service'))
+
+
+def evidence_delta(before):
+    after = counters()
+    evidence('Micrometer • variation pendant la panne', {
+        'events.fallback (logistics)': after['fallbacks'] - before['fallbacks'],
+        'resilience4j.retry failed_with_retry': after['retries'] - before['retries'],
+        'events.stats.degraded (logistics)': after['degraded'] - before['degraded']})
+
+
+def breaker_state():
+    code, body = request(EVT + '/actuator/circuitbreakers')
+    state = body.get('circuitBreakers', {}).get('logisticsRead', {}).get('state') if isinstance(body, dict) else None
+    return code, state
+
+
+def breaker():
+    """Drive logisticsRead through CLOSED -> OPEN -> HALF_OPEN -> CLOSED with real failures."""
+    stats_url = f"{GW}/event-stats/{ids['eventId']}"
+    def drive():
+        request(stats_url)
+        return breaker_state()
+    with contextlib.ExitStack() as cleanup:
+        cleanup.callback(compose, 'start', 'logistics-service')
+        compose('stop', 'logistics-service')
+        evidence('Conteneur arrêté', 'logistics-service')
+        wait_for(drive, lambda c, s: s == 'OPEN', 'Circuit ouvert (OPEN) après les échecs')
+        start = time.monotonic()
+        code, body = request(stats_url)
+        evidence('Appel avec circuit ouvert', {'HTTP': code, 'durée': f'{time.monotonic() - start:.2f} s',
+                                              'degraded': isinstance(body, dict) and body.get('degraded')})
+        stage('Redémarrage de Logistics')
+    wait_for(drive, lambda c, s: s == 'CLOSED', 'Circuit refermé (CLOSED) après HALF_OPEN', seconds=180)
+    code, events = request(EVT + '/actuator/circuitbreakerevents/logisticsRead')
+    transitions = [e.get('stateTransition') for e in (events or {}).get('circuitBreakerEvents', [])
+                   if e.get('type') == 'STATE_TRANSITION'] if isinstance(events, dict) else []
+    evidence('Transitions enregistrées', transitions[-4:])
+    stats()
+
+
+PROBES = {
+    'gateway': 'http://127.0.0.1:8090/actuator/health',
+    'event': EVT + '/actuator/health',
+    'participant': 'http://127.0.0.1:8091/actuator/health',
+    'participant2': 'http://127.0.0.1:8094/actuator/health',
+    'logistics': LOG + '/actuator/health',
+    'breakers': EVT + '/actuator/circuitbreakers',
+}
+
+
+def probe(url):
+    """Body of a quick read-only Actuator call; DOWN health still returns JSON with HTTP 503."""
+    try:
+        with urlopen(url, timeout=1.5) as r:
+            return json.loads(r.read())
+    except HTTPError as err:
+        try:
+            return json.loads(err.read())
+        except ValueError:
+            return {'status': 'DOWN'}
+    except (OSError, URLError, ValueError):
+        return None
+
+
+def live():
+    # Health and breaker state only: never the stats endpoint, so watching adds no retries or 429s.
+    with ThreadPoolExecutor(max_workers=len(PROBES)) as pool:
+        r = dict(zip(PROBES, pool.map(probe, PROBES.values())))
+    def status(body):
+        return 'OFFLINE' if body is None else body.get('status', 'UNKNOWN')
+    logistics = r['logistics'] or {}
+    components = logistics.get('components', {})
+    nodes = {k: status(r[k]) for k in ('gateway', 'event', 'participant', 'participant2')}
+    # A reachable Logistics app is UP even when its MySQL read model is down.
+    nodes['logistics'] = 'OFFLINE' if r['logistics'] is None else 'UP'
+    nodes['mysql'] = components.get('db', {}).get('status', 'UNKNOWN') if r['logistics'] else 'UNKNOWN'
+    axon = components.get('axonServer') or components.get('axon') or {}
+    nodes['axon'] = axon.get('status', 'UNKNOWN') if r['logistics'] else 'UNKNOWN'
+    breakers = {k: v.get('state') for k, v in (r['breakers'] or {}).get('circuitBreakers', {}).items()}
+    return dict(nodes=nodes, breakers=breakers)
+
+
 def fault(mode):
     return checked(LOG + '/demo/fault?mode=' + mode, 'POST', 200)
 
@@ -119,6 +221,7 @@ def fault(mode):
 def failure(case):
     service = 'mysql-logistics' if case == 'db' else 'logistics-service'
     query = LOG + '/logistics/queries/' + str(ids['logisticsId'])
+    before = counters()
     with contextlib.ExitStack() as cleanup:
         if case in ('down', 'db'):
             cleanup.callback(compose, 'start', service)
@@ -145,6 +248,7 @@ def failure(case):
         if case == 'db':
             wait_for(lambda: request(query), lambda c, b: c >= 400, 'Erreur de lecture du modèle MySQL')
         stats(True)
+        evidence_delta(before)
         stage('Restauration de la dépendance')
     stats()
 
@@ -203,6 +307,8 @@ def run(cases):
                 rate_limit()
             elif case == 'cqrs':
                 cqrs()
+            elif case == 'breaker':
+                breaker()
             elif case != 'normal':
                 failure(case)
             with lock:
@@ -235,6 +341,8 @@ class Handler(BaseHTTPRequestHandler):
             with lock:
                 data = json.dumps(state).encode()
             self.send(200, data, 'application/json')
+        elif self.path == '/live':
+            self.send(200, json.dumps(live()).encode(), 'application/json')
         else:
             self.send_error(404)
 

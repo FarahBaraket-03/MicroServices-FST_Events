@@ -13,7 +13,7 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.web.server.ResponseStatusException;
-import tn.fst.shared.Models.*;
+import tn.fst.shared.dto.*;
 
 @SpringBootTest(classes = EventBookingTest.Db.class, properties = {
     "spring.config.location=optional:classpath:/test-application.yml",
@@ -41,14 +41,14 @@ class EventBookingTest {
     assertEquals(List.of(1, 1, 5, 5), history.stream().map(change -> change.startDate().getDayOfMonth()).toList());
   }
 
-  EventInput input(String resource, int start, int end) {
-    return new EventInput("Demo", LocalDate.of(2027, 1, start), LocalDate.of(2027, 1, end),
+  EventRequest input(String resource, int start, int end) {
+    return new EventRequest("Demo", LocalDate.of(2027, 1, start), LocalDate.of(2027, 1, end),
         Set.of(), Set.of(resource));
   }
 
   void available(String resource) {
     when(catalog.logistics()).thenReturn(RemoteResult.ok(List.of(
-        new LogisticsView(resource, "Chairs", false, BigDecimal.ONE, 1))));
+        new LogisticsResponse(resource, "Chairs", false, BigDecimal.ONE, 1))));
   }
 
   @Test

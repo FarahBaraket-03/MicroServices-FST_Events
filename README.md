@@ -2,9 +2,33 @@
 
 A local event-management application built with Spring Cloud and Angular for the *Architecture des composants* DS. An organizer can create an event, assign participants, reserve equipment and see the reserved logistics cost. The project migrates an existing Spring Boot monolith into three business services and demonstrates how a request behaves when one of them slows down or fails.
 
-**The running example** is a conference with one organizer and four reserved chairs at 12.50 TND each. The event statistics should show **50 TND**. If Logistics becomes unavailable, the organizer count can still be returned. The cost becomes unknown, and the response includes a warning. This single example connects the business model, service calls, resilience policies and monitoring.
+**The running example** is a conference with one organizer and four reserved chairs at 12.50 TND each. The event statistics should show **50 TND**. If Logistics becomes unavailable, the organizer count can still be returned. The fallback keeps serving the last valid cost for 2 minutes, then reports it as unknown; in both cases the response is flagged `degraded` with a warning. This single example connects the business model, service calls, resilience policies and monitoring.
 
 [Windows setup](docs/SETUP_WINDOWS.md) · [Live demonstration](docs/DEMO.md) · [Evaluation checklist](docs/EVALUATION.md) · [Recorded test results](docs/VALIDATION.md)
+
+## Énoncé → implementation
+
+Each requirement of the DS points to the code that implements it and to the place where it can be observed.
+
+| Requirement | Implementation | How to check it |
+| --- | --- | --- |
+| Config Server | [config-server](config-server/), central YAML in [config-repo/](config-repo/) | <http://localhost:8888/event-service/default> |
+| Eureka Server | [eureka-server](eureka-server/), every service registers with `instance-id` | <http://localhost:8761> |
+| API Gateway (routing + resilience) | Routes, `CircuitBreaker` filters and fallback in [api-gateway.yml](config-repo/api-gateway.yml), [FallbackController](api-gateway/src/main/java/tn/fst/apigateway/FallbackController.java) | Stop a service: the Gateway answers 503 with a ProblemDetail |
+| Synchronous communication | `@FeignClient` [ParticipantClient](event-service/src/main/java/tn/fst/eventservice/ParticipantClient.java) and [LogisticsClient](event-service/src/main/java/tn/fst/eventservice/LogisticsClient.java) | Zipkin trace of `GET /api/event-stats/{id}` |
+| One database per service | Three MySQL containers in [compose.yml](compose.yml) | Docker Desktop |
+| DTOs | Request/response records in [shared-contracts/…/dto](shared-contracts/src/main/java/tn/fst/shared/dto/), mapped by [ParticipantMapper](participant-service/src/main/java/tn/fst/participantservice/ParticipantMapper.java), [EventMapper](event-service/src/main/java/tn/fst/eventservice/EventMapper.java), [LogisticsMapper](logistics-service/src/main/java/tn/fst/logisticsservice/LogisticsMapper.java) | Entities never leave a service |
+| Retry 3 × 500 ms, Rate Limiter 5/s, Circuit Breaker | [event-service.yml](config-repo/event-service.yml), annotations in [RemoteCatalogService](event-service/src/main/java/tn/fst/eventservice/RemoteCatalogService.java) and [EventController](event-service/src/main/java/tn/fst/eventservice/EventController.java) | `/actuator/retryevents`, `/actuator/circuitbreakerevents`, HTTP 429 |
+| Fallback method | `participantFallback` / `logisticsFallback` in [RemoteCatalogService](event-service/src/main/java/tn/fst/eventservice/RemoteCatalogService.java): partial statistics flagged `degraded: true` | Supervision tab, `warnings` field |
+| Five failure types | [DemoFaultFilter](logistics-service/src/main/java/tn/fst/logisticsservice/DemoFaultFilter.java) (slow, invalid), [compose.bad-url.yml](compose.bad-url.yml), stopped containers | [Demo console](FST-Events-Demo/) and [DEMO.md](docs/DEMO.md) |
+| Load balancing | Spring Cloud LoadBalancer through `lb://` routes and Feign | Supervision tab → **Lancer 6 appels**, `scripts/load-balance.ps1` |
+| Micrometer in the code | `@Observed` and counters in [EventService](event-service/src/main/java/tn/fst/eventservice/EventService.java), `events.fallback` in [RemoteCatalogService](event-service/src/main/java/tn/fst/eventservice/RemoteCatalogService.java), `logistics.events` and the `logistics.reserved` gauge in [LogisticsMetrics](logistics-service/src/main/java/tn/fst/logisticsservice/LogisticsMetrics.java) | `/actuator/prometheus`, Grafana row **Métriques métier** |
+| Prometheus and Grafana | [Scrape job](ops/prometheus/events-scrape.yml), [dashboard](ops/grafana/events-dashboard.json) | <http://localhost:3000> |
+| Zipkin | Micrometer Tracing + Brave, sampling 1.0 in [application.yml](config-repo/application.yml) | <http://localhost:9411> |
+| CQRS commands, events, aggregate | [LogisticsMessages](logistics-service/src/main/java/tn/fst/logisticsservice/LogisticsMessages.java), `@Aggregate` [LogisticsAggregate](logistics-service/src/main/java/tn/fst/logisticsservice/LogisticsAggregate.java) | Axon Server <http://localhost:8024> |
+| Projector with `@QueryHandler` | [LogisticsProjector](logistics-service/src/main/java/tn/fst/logisticsservice/LogisticsProjector.java) | `GET /api/logistics/queries` |
+| Command and query REST APIs | [LogisticsController](logistics-service/src/main/java/tn/fst/logisticsservice/LogisticsController.java) | [Logistics Swagger](http://localhost:8092/swagger-ui/index.html) |
+| Tests and SonarQube | 60 JUnit tests, JaCoCo XML reports wired to Sonar in [pom.xml](pom.xml) | `mvn verify`, then `*/target/site/jacoco/index.html` |
 
 ## Architecture and data ownership
 
@@ -38,8 +62,8 @@ flowchart TD
 | participant-service | Participant CRUD and task enum; its own MySQL database                                                                |
 | logistics-service   | Axon commands/aggregate/events; MySQL query projection; its own MySQL database                                        |
 | event-service       | Event CRUD, references by ID, Feign composition, statistics, resilience and optional cost job; its own MySQL database |
-| shared-contracts    | HTTP DTOs and shared input error handling; no shared JPA entities                                                     |
-| frontend            | Adapted Angular interface for event, participant and logistics operations                                             |
+| shared-contracts    | Request/response DTOs (`tn.fst.shared.dto`) and shared error handling; no shared JPA entities                         |
+| frontend            | Angular interface for events, participants, logistics and a Supervision tab (stats, breakers, load balancing)          |
 
 | Supporting path                     | What to find there                                                                                                       |
 | ----------------------------------- | ------------------------------------------------------------------------------------------------------------------------ |
@@ -91,6 +115,18 @@ Open [Angular](http://localhost:4200). To stop the application containers and ke
 
 CQRS separates changing a resource from reading its current state. Logistics has an explicit lifecycle and a business rule that makes this separation visible.
 
+```mermaid
+flowchart LR
+    C["POST/PUT/DELETE /logistics/commands"] -->|CommandGateway| A["LogisticsAggregate (@Aggregate)"]
+    A -->|apply| EV[("Axon Server event store")]
+    EV -->|@EventHandler| P["LogisticsProjector"]
+    EV -->|@EventHandler| M["LogisticsMetrics (Micrometer)"]
+    P --> DB[("Logistics MySQL read model")]
+    Q["GET /logistics/queries"] -->|QueryGateway| P
+```
+
+The aggregate is the only place that enforces the rules: a duplicate reservation throws `RESERVATION_STATE_CONFLICT`, and deleting a reserved resource records a `DeletionRefused` event instead of `Deleted`. Both become HTTP 409 in [LogisticsController](logistics-service/src/main/java/tn/fst/logisticsservice/LogisticsController.java).
+
 | Step               | What happens                                                                                              | Evidence                                                                       |
 | ------------------ | --------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------ |
 | Create             | The controller sends a command. `LogisticsAggregate` validates the request and applies a `Created` event. | The command endpoint returns a 202 receipt containing `idLog`.                 |
@@ -103,7 +139,7 @@ A reserved resource must be released before deletion. In Angular, choose **Modif
 
 ## Resilience and the five failure scenarios
 
-Event Service applies Resilience4j to dependency reads. Retry allows **three total attempts** with **500 ms** between attempts. Feign uses a **1 s connection timeout** and a **5 s read timeout per attempt**. Each dependency has a circuit breaker with a six-call window, a 50% failure threshold, a 10 s open period and two half-open probes. The statistics endpoints share a limit of **five requests per second per Event Service instance**.
+Resilience works at two levels. At the edge, each Gateway route has a Resilience4j `CircuitBreaker` filter: when a whole service is down, the client receives a 503 ProblemDetail from the Gateway fallback instead of a connection error. Its time limit is 25 s, above the worst Event Service path. Inside Event Service, Resilience4j protects dependency reads. Retry allows **three total attempts** with **500 ms** between attempts. Feign uses a **1 s connection timeout** and a **5 s read timeout per attempt**. Each dependency has a circuit breaker with a six-call window, a 50% failure threshold, a 10 s open period and two half-open probes. The statistics endpoints share a limit of **five requests per second per Event Service instance**.
 
 | Demonstration        | Change introduced                               | Evidence to inspect                                                                                          |
 | -------------------- | ----------------------------------------------- | ------------------------------------------------------------------------------------------------------------ |
@@ -124,11 +160,11 @@ For load balancing, run `scripts/load-balance.ps1` and observe two distinct resp
 | Spring Cloud Config and Eureka      | Share service configuration and discover running service instances.                              | Config Server’s `/event-service/default` and the Eureka dashboard.                               |
 | Gateway, OpenFeign and LoadBalancer | Route incoming requests and compose data across service boundaries by logical name.              | Gateway statistics and the participant-instance endpoint.                                        |
 | Swagger UI and Postman              | Explore each service’s contract and exercise requests through the Gateway.                       | Three Swagger UIs and the repository’s Postman collection.                                       |
-| Micrometer, Actuator and Prometheus | Instrument requests and resilience policies, expose the measurements and collect them over time. | `/actuator/prometheus` on each app and the Prometheus Targets page.                              |
+| Micrometer, Actuator and Prometheus | Instrument requests and resilience policies, plus business metrics declared in the code: `events.stats` (`@Observed` timer + span), `events.created`, `events.stats.degraded`, `events.fallback`, `logistics.events`, `logistics.reserved`. | `/actuator/prometheus` on each app and the Prometheus Targets page.                              |
 | Grafana                             | Show how request rate, latency and circuit state change during a failure.                        | Import [the dashboard](ops/grafana/events-dashboard.json) and select the Prometheus data source. |
 | Zipkin                              | Follow a single request across the Gateway, Event Service and its downstream calls.              | Generate a stats request, then search recent traces for `event-service`.                         |
 | Docker Compose                      | Run the services, Axon, Zipkin and three MySQL databases with reproducible network addresses.    | [Compose configuration](compose.yml) and Docker Desktop.                                         |
-| Maven, JUnit and JaCoCo             | Package the modules, check business rules and collect test coverage.                             | Maven test reports and the archived JaCoCo reports in Jenkins.                                   |
+| Maven, JUnit, JaCoCo and SonarQube  | Package the modules, check business rules and send coverage to SonarQube (`sonar.coverage.jacoco.xmlReportPaths`). | `mvn verify`, the JaCoCo reports archived in Jenkins and the SonarQube project page.            |
 
 ## API reference
 
@@ -150,6 +186,7 @@ Use Gateway port **8090** for business requests. Event and participant IDs are n
 | GET /api/logistics/queries                                 | List projected resources         |
 | GET /api/logistics/queries/{id}                            | Read a projected resource        |
 | GET /api/demo/participant-instance                         | Observe Gateway load balancing   |
+| GET /api/resilience/circuitbreakers                        | Event Service breaker states     |
 
 **Interactive documentation:** [Participant Swagger](http://localhost:8091/swagger-ui/index.html) · [Logistics Swagger](http://localhost:8092/swagger-ui/index.html) · [Event Swagger](http://localhost:8093/swagger-ui/index.html) · [Postman collection](postman/Events-Microservices.postman_collection.json)
 
@@ -192,6 +229,6 @@ Use the host column from Windows and the Docker column from containers on `devop
 
 ## Validation and evaluation
 
-The recorded build passed **19 automated tests** and the Angular production build. Tests cover aggregate rules, the MySQL projector logic, statistics composition and resilience behavior. The Axon integration test used H2 and an in-memory event store. The recorded discovery test used two HTTP stubs. A full classroom demonstration also exercises real containers, database recovery, two participant instances, a Zipkin trace and publication from Jenkins. [Validation details](docs/VALIDATION.md)
+`mvn verify` runs **60 automated tests**. Line coverage, without bootstrap classes and DTO records, is 94% for Event Service, 90% for Participant Service, 82% for Logistics Service and 100% for the Gateway and shared contracts. Tests cover aggregate rules, the MySQL projector logic, statistics composition, resilience behavior, HTTP status mapping, fault injection and the Micrometer counters. The Axon integration test used H2 and an in-memory event store. The recorded discovery test used two HTTP stubs. A full classroom demonstration also exercises real containers, database recovery, two participant instances, a Zipkin trace and publication from Jenkins. [Validation details](docs/VALIDATION.md)
 
 The evaluation grid allocates **9 points** to implementation, **1** to the scenario, **3** to excellence, **5** to explaining the code and concepts, and **2** to Git/Jira. For a presentation, begin with the 50 TND event, interrupt Logistics, explain the partial response, then restore the service and show the same event recovering. Use the CQRS history and repository commits to connect the visible result to the code that produced it. [Evaluation checklist](docs/EVALUATION.md) · [GitHub handoff](docs/GITHUB.md) · [DevOps setup](docs/DEVOPS.md)

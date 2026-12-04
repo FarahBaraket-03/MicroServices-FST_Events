@@ -10,7 +10,7 @@ import org.springframework.http.HttpStatus;
 import org.springframework.web.bind.annotation.*;
 import org.springframework.web.server.ResponseStatusException;
 import tn.fst.logisticsservice.LogisticsMessages.*;
-import tn.fst.shared.Models.*;
+import tn.fst.shared.dto.*;
 
 @RestController
 @RequestMapping("/logistics")
@@ -25,7 +25,7 @@ public class LogisticsController {
 
   @PostMapping("/commands")
   @ResponseStatus(HttpStatus.ACCEPTED)
-  public CommandReceipt create(@Valid @RequestBody LogisticsInput in) {
+  public CommandReceipt create(@Valid @RequestBody LogisticsRequest in) {
     String id = UUID.randomUUID().toString();
     send(new Create(id, in.description(), in.reserve(), in.prixUnit(), in.quantite()));
     return new CommandReceipt(id, "ACCEPTED");
@@ -33,7 +33,7 @@ public class LogisticsController {
 
   @PutMapping("/commands/{id}")
   @ResponseStatus(HttpStatus.ACCEPTED)
-  public CommandReceipt update(@PathVariable String id, @Valid @RequestBody LogisticsInput in) {
+  public CommandReceipt update(@PathVariable String id, @Valid @RequestBody LogisticsRequest in) {
     send(new Update(id, in.description(), in.reserve(), in.prixUnit(), in.quantite()));
     return new CommandReceipt(id, "ACCEPTED");
   }
@@ -53,7 +53,7 @@ public class LogisticsController {
   }
 
 @GetMapping("/queries")
-public List<LogisticsView> all() {
+public List<LogisticsResponse> all() {
     return queries
         .query(new FindAll(), ResponseTypes.instanceOf(LogisticsMessages.LogisticsList.class))
         .orTimeout(5, TimeUnit.SECONDS)
@@ -62,10 +62,10 @@ public List<LogisticsView> all() {
 }
 
   @GetMapping("/queries/{id}")
-  public LogisticsView get(@PathVariable String id) {
-    LogisticsView v =
+  public LogisticsResponse get(@PathVariable String id) {
+    LogisticsResponse v =
         queries
-            .query(new FindOne(id), ResponseTypes.instanceOf(LogisticsView.class))
+            .query(new FindOne(id), ResponseTypes.instanceOf(LogisticsResponse.class))
             .orTimeout(5, TimeUnit.SECONDS)
             .join();
     if (v == null)

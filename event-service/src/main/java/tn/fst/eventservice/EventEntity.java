@@ -4,7 +4,6 @@ import jakarta.persistence.*;
 import java.math.BigDecimal;
 import java.time.*;
 import java.util.*;
-import tn.fst.shared.Models.*;
 
 @Entity
 @Table(name = "events")
@@ -37,22 +36,4 @@ public class EventEntity {
   @CollectionTable(name = "event_logistics_ids")
   public Set<String> logisticsIds = new HashSet<>();
 
-  public EventView view() {
-    return new EventView(
-        id,
-        description,
-        dateDebut,
-        dateFin,
-        Set.copyOf(participantIds),
-        Set.copyOf(logisticsIds),
-        cout);
-  }
-
-  public void update(EventInput in) {
-    description = in.description().trim();
-    dateDebut = in.dateDebut();
-    dateFin = in.dateFin();
-    participantIds = new HashSet<>(in.participantIds());
-    logisticsIds = new HashSet<>(in.logisticsIds());
-  }
 }

@@ -1,5 +1,5 @@
 package tn.fst.logisticsservice;
-import tn.fst.shared.Models.LogisticsView;
+import tn.fst.shared.dto.LogisticsResponse;
 import java.math.BigDecimal;
 import java.util.List;
 
@@ -42,5 +42,5 @@ public final class LogisticsMessages {
 
   public record FindAll() {}
 
-  public record LogisticsList(List<LogisticsView> items) {}
+  public record LogisticsList(List<LogisticsResponse> items) {}
 }

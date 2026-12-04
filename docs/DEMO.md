@@ -34,7 +34,7 @@ Invoke-RestMethod $StatsUrl
 
 | Window | What to explain |
 | --- | --- |
-| [Angular](http://localhost:4200) | Show the event and its statistics. |
+| [Angular](http://localhost:4200) → **Supervision** | Global KPIs, per-event statistics (participants per tâche, reserved cost, `Complet` badge) and the circuit-breaker chips, refreshed every 5 s. Keep this tab open during the failure tests. |
 | [Eureka](http://localhost:8761) and [Config Server](http://localhost:8888/event-service/default) | Eureka lists instances. Config Server supplies service configuration. |
 | [Zipkin](http://localhost:9411) | Find the trace for the stats request. Show Gateway, Event Service, and its Feign calls. |
 | [Grafana](http://localhost:3000) and [Prometheus Targets](http://localhost:9090/targets) | Show request metrics and whether the metrics endpoints are reachable. |
@@ -48,7 +48,7 @@ Invoke-RestMethod $StatsUrl
 powershell -ExecutionPolicy Bypass -File scripts/load-balance.ps1
 ```
 
-The script starts `participant-service-2`, waits for Eureka, then calls the Gateway repeatedly. Show the two registrations in Eureka. Refresh the [instance endpoint](http://localhost:8090/api/demo/participant-instance) and show the changing `instance` value. Both instances use the same participant database. The exact order can vary while discovery updates or other requests arrive.
+The script starts `participant-service-2`, waits for Eureka, then calls the Gateway repeatedly. In Angular, **Supervision → Lancer 6 appels** shows the same split as instance chips. Show the two registrations in Eureka. Refresh the [instance endpoint](http://localhost:8090/api/demo/participant-instance) and show the changing `instance` value. Both instances use the same participant database. The exact order can vary while discovery updates or other requests arrive.
 
 **Before the failure tests**, stop only `participant-service-2` in Docker Desktop and let discovery refresh. The PowerShell equivalent is:
 
@@ -71,11 +71,11 @@ flowchart TD
 
 | Case | What you change | What to show |
 | --- | --- | --- |
-| A. Service unavailable | Stop the logistics container | Target DOWN and partial stats |
-| B. Slow response | Add a six-second delay | Timeouts and retries |
-| C. Incorrect response | Return invalid data with HTTP 200 | Event Service rejects the payload and returns partial stats |
-| D. Misconfigured URL | Apply a wrong URL override | The app is running, but the Feign call fails |
-| E. Database unavailable | Stop logistics MySQL | A direct logistics query fails and event stats degrade |
+| A. Défaillance 1 · disponibilité | Stop the logistics container | Target DOWN and partial stats |
+| B. Défaillance 2 · temps de réponse > 5 s | Add a six-second delay | Timeouts and retries |
+| C. Défaillance 3 · réponse incorrecte | Return invalid data with HTTP 200 | Event Service rejects the payload and returns partial stats |
+| D. Défaillance 4 · erreur réseau | Apply a wrong URL override | The app is running, but the Feign call fails |
+| E. Défaillance 5 · dépendance externe | Stop logistics MySQL | A direct logistics query fails and event stats degrade |
 
 ### A. Service unavailable
 
@@ -84,7 +84,7 @@ flowchart TD
 | Stage | What to do | Expected result |
 | --- | --- | --- |
 | Before | Refresh the stats page. | Cost 50.00 and `degraded: false`. |
-| Failure | In Docker Desktop, stop **logistics-service**. Refresh the stats page several times, spacing out the requests. | Participant data is still available. The logistics totals and cost become `null`, and `degraded` becomes `true`. Grafana shows the target DOWN. The breaker can open after enough failures. |
+| Failure | In Docker Desktop, stop **logistics-service**. Refresh the stats page several times, spacing out the requests. | Participant data is still available. For up to 2 minutes the fallback serves the last valid logistics data (cost still 50.00, warning "cached N s ago"); after that the totals and cost become `null`. `degraded` is `true` in both cases. Grafana shows the target DOWN. The breaker can open after enough failures. |
 | Recovery | Start the same container. Allow discovery and the breaker to recover, then refresh again. | Target UP and complete stats. |
 
 PowerShell equivalents: `docker compose stop logistics-service` and `docker compose start logistics-service`.
@@ -144,7 +144,11 @@ Axon may still accept commands while the MySQL read model is unavailable. The pr
 | --- | --- | --- |
 | Circuit breaker | Grafana **Circuit breakers par dépendance** or [breaker events](http://localhost:8093/actuator/circuitbreakerevents) | Closed permits calls. Open rejects calls quickly. Half-open lets a few calls through to check recovery. |
 | Retries | [Retry events](http://localhost:8093/actuator/retryevents) | Read calls can be attempted again after failures. Once the circuit is open, a request can reach fallback quickly. |
-| Fallback | The stats page on port 8090 | The API keeps the available data and flags the missing logistics values with `degraded: true` and `null` totals. |
+| Fallback | The stats page on port 8090 | The API keeps the available data. It serves the last valid logistics copy for 2 minutes, then `null` totals; both are flagged `degraded: true` with a warning. |
+| Micrometer business metrics | Grafana row **Métriques métier**, or `events_fallback_total` and `events_stats_degraded_total` in [raw metrics](http://localhost:8093/actuator/prometheus) | Counters declared in `RemoteCatalogService` and `EventService`. The demo console prints their increase for each failure. |
+| Gateway fallback | `http://localhost:8090/api/logistics/queries` while Logistics is stopped | The Gateway `CircuitBreaker` filter answers 503 with a ProblemDetail instead of a connection error. |
+
+The demo console scenario **Circuit Breaker** automates this sequence. It stops Logistics until the breaker is `OPEN`, times one short-circuited call, restarts Logistics and waits for `HALF_OPEN → CLOSED`. It then lists the recorded transitions.
 
 About two groups of three failed attempts can open the breaker under the demo settings. Allow for the 10-second cooldown, then send requests to check whether the dependency has recovered. A short state transition can fall between Grafana scrapes, so use the event list to confirm it. [Raw Actuator metrics](http://localhost:8093/actuator/prometheus) are also available.
 

@@ -17,6 +17,9 @@
     <axon.version>4.12.3</axon.version>
     <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
     <sonar.projectKey>events-microservices</sonar.projectKey>
+    <sonar.coverage.jacoco.xmlReportPaths>${project.build.directory}/site/jacoco/jacoco.xml</sonar.coverage.jacoco.xmlReportPaths>
+    <!-- Bootstrap mains and plain DTO records carry no logic to test. -->
+    <sonar.coverage.exclusions>**/*Application.java,**/shared/dto/**</sonar.coverage.exclusions>
   </properties>
   <modules>
     <module>shared-contracts</module>

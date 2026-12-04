@@ -4,12 +4,14 @@ import java.math.BigDecimal;
 import java.time.*;
 import java.time.temporal.ChronoUnit;
 import java.util.*;
+import io.micrometer.core.instrument.MeterRegistry;
+import io.micrometer.observation.annotation.Observed;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.server.ResponseStatusException;
-import tn.fst.shared.Models.*;
+import tn.fst.shared.dto.*;
 
 @Service
 public class EventService {
@@ -17,34 +19,41 @@ public class EventService {
   private final RemoteCatalogService remote;
 
   private final BookingNotices notices;
+  private final MeterRegistry metrics;
 
-  public EventService(EventRepository repository, RemoteCatalogService remote, BookingNotices notices) {
+  public EventService(
+      EventRepository repository,
+      RemoteCatalogService remote,
+      BookingNotices notices,
+      MeterRegistry metrics) {
     this.notices = notices;
+    this.metrics = metrics;
     this.repository = repository;
     this.remote = remote;
   }
 
-  public List<EventView> all() {
-    return repository.findAll().stream().map(EventEntity::view).toList();
+  public List<EventResponse> all() {
+    return repository.findAll().stream().map(EventMapper::toResponse).toList();
   }
 
-  public EventView get(Long id) {
-    return find(id).view();
+  public EventResponse get(Long id) {
+    return EventMapper.toResponse(find(id));
   }
 
   @Transactional(isolation = Isolation.READ_COMMITTED)
-  public EventView create(EventInput input) {
+  public EventResponse create(EventRequest input) {
     validate(input);
     checkAvailability(input, null);
     EventEntity e = new EventEntity();
-    e.update(input);
+    EventMapper.apply(input, e);
     repository.save(e);
     for (String resource : e.logisticsIds) notices.save(new BookingNotice(e, resource, true));
-    return e.view();
+    metrics.counter("events.created").increment();
+    return EventMapper.toResponse(e);
   }
 
   @Transactional(isolation = Isolation.READ_COMMITTED)
-  public EventView update(Long id, EventInput input) {
+  public EventResponse update(Long id, EventRequest input) {
     EventEntity e = find(id);
     validate(input);
     checkAvailability(input, id);
@@ -53,13 +62,13 @@ public class EventService {
     for (String resource : old)
       if (!input.logisticsIds().contains(resource) || datesChanged)
         notices.save(new BookingNotice(e, resource, false));
-    e.update(input);
+    EventMapper.apply(input, e);
     for (String resource : e.logisticsIds)
       if (!old.contains(resource) || datesChanged)
         notices.save(new BookingNotice(e, resource, true));
     e.cout = null;
     e.costUpdatedAt = null;
-    return repository.save(e).view();
+    return EventMapper.toResponse(repository.save(e));
   }
 
   @Transactional
@@ -75,7 +84,7 @@ public class EventService {
         .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Event not found"));
   }
 
-  private void checkAvailability(EventInput input, Long currentEvent) {
+  private void checkAvailability(EventRequest input, Long currentEvent) {
     if (input.logisticsIds().isEmpty()) return;
     // A stable lock per resource also protects the first booking. Ordering prevents
     // competing multi-resource requests from taking these locks in opposite order.
@@ -89,12 +98,12 @@ public class EventService {
     }
   }
 
-  private void validate(EventInput input) {
+  private void validate(EventRequest input) {
     if (input.dateFin().isBefore(input.dateDebut()))
       throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "End date precedes start date");
     if (!input.participantIds().isEmpty()) {
       var p = remote.participants();
-      if (!p.available())
+      if (p.degraded())
         throw new ResponseStatusException(
             HttpStatus.SERVICE_UNAVAILABLE, "Cannot validate participant references");
       Set<Long> ids = new HashSet<>();
@@ -104,7 +113,7 @@ public class EventService {
     }
     if (!input.logisticsIds().isEmpty()) {
       var l = remote.logistics();
-      if (!l.available())
+      if (l.degraded())
         throw new ResponseStatusException(
             HttpStatus.SERVICE_UNAVAILABLE, "Cannot validate logistics references");
       Set<String> ids = new HashSet<>();
@@ -115,11 +124,13 @@ public class EventService {
     }
   }
 
-  public List<EventStats> stats(LocalDate from, LocalDate to) {
+  @Observed(name = "events.stats", contextualName = "event-stats-list")
+  public List<EventStatsResponse> stats(LocalDate from, LocalDate to) {
     if (from != null && to != null && from.isAfter(to))
       throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Invalid date interval");
     var p = remote.participants();
     var l = remote.logistics();
+    countDegraded(p, l);
     return repository.findAll().stream()
         .filter(
             e ->
@@ -130,28 +141,34 @@ public class EventService {
         .toList();
   }
 
-  public EventStats stats(Long id) {
+  @Observed(name = "events.stats", contextualName = "event-stats-one")
+  public EventStatsResponse stats(Long id) {
     var e = find(id);
-    return build(e, remote.participants(), remote.logistics());
-  }
-
-  public GlobalStats summary() {
     var p = remote.participants();
     var l = remote.logistics();
+    countDegraded(p, l);
+    return build(e, p, l);
+  }
+
+  @Observed(name = "events.stats", contextualName = "event-stats-summary")
+  public GlobalStatsResponse summary() {
+    var p = remote.participants();
+    var l = remote.logistics();
+    countDegraded(p, l);
     var events = repository.findAll();
-    return new GlobalStats(
+    return new GlobalStatsResponse(
         events.size(),
         events.stream().filter(e -> !e.dateDebut.isBefore(LocalDate.now())).count(),
         p.available() ? (long) p.data().size() : null,
         l.available() ? (long) l.data().size() : null,
-        l.available() ? l.data().stream().filter(LogisticsView::reserve).count() : null,
+        l.available() ? l.data().stream().filter(LogisticsResponse::reserve).count() : null,
         l.available() ? sum(l.data()) : null,
-        !p.available() || !l.available(),
+        p.degraded() || l.degraded(),
         warnings(p, l));
   }
 
-  private EventStats build(
-      EventEntity e, RemoteResult<ParticipantView> p, RemoteResult<LogisticsView> l) {
+  private EventStatsResponse build(
+      EventEntity e, RemoteResult<ParticipantResponse> p, RemoteResult<LogisticsResponse> l) {
     var selectedP = p.data().stream().filter(x -> e.participantIds.contains(x.idPart())).toList();
     var selectedL = l.data().stream().filter(x -> e.logisticsIds.contains(x.idLog())).toList();
     boolean pValid = p.available() && selectedP.size() == e.participantIds.size();
@@ -163,7 +180,7 @@ public class EventService {
     Map<Tache, Long> tasks = new EnumMap<>(Tache.class);
     for (Tache t : Tache.values())
       tasks.put(t, selectedP.stream().filter(x -> x.tache() == t).count());
-    return new EventStats(
+    return new EventStatsResponse(
         e.id,
         e.description,
         e.dateDebut,
@@ -172,29 +189,38 @@ public class EventService {
         pValid ? selectedP.size() : null,
         pValid ? tasks : null,
         lValid ? selectedL.size() : null,
-        lValid ? (int) selectedL.stream().filter(LogisticsView::reserve).count() : null,
+        lValid ? (int) selectedL.stream().filter(LogisticsResponse::reserve).count() : null,
         lValid ? sum(selectedL) : null,
-        !pValid || !lValid,
+        !pValid || !lValid || p.stale() || l.stale(),
         warning);
   }
 
-  private static BigDecimal sum(List<LogisticsView> rows) {
+  private static BigDecimal sum(List<LogisticsResponse> rows) {
     return rows.stream()
-        .filter(LogisticsView::reserve)
+        .filter(LogisticsResponse::reserve)
         .map(x -> x.prixUnit().multiply(BigDecimal.valueOf(x.quantite())))
         .reduce(BigDecimal.ZERO, BigDecimal::add);
   }
 
   private static List<String> warnings(RemoteResult<?>... results) {
     List<String> w = new ArrayList<>();
-    for (var r : results) if (!r.available()) w.add(r.warning());
+    for (var r : results) if (r.degraded()) w.add(r.warning());
     return w;
+  }
+
+  private void countDegraded(
+      RemoteResult<ParticipantResponse> p, RemoteResult<LogisticsResponse> l) {
+    if (p.degraded())
+      metrics.counter("events.stats.degraded", "dependency", "participant-service").increment();
+    if (l.degraded())
+      metrics.counter("events.stats.degraded", "dependency", "logistics-service").increment();
   }
 
   // A degraded dependency never overwrites a valid persisted cost with zero.
   public void refreshCosts() {
     var rows = remote.logistics();
-    if (!rows.available()) return;
+    // A stale snapshot is not fresh enough to persist as the event cost.
+    if (rows.degraded()) return;
     for (var e : repository.findAll()) {
       var selected = rows.data().stream().filter(l -> e.logisticsIds.contains(l.idLog())).toList();
       if (selected.size() != e.logisticsIds.size()) continue;

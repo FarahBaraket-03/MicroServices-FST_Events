@@ -7,7 +7,7 @@ import org.axonframework.queryhandling.QueryHandler;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.annotation.Transactional;
 import tn.fst.logisticsservice.LogisticsMessages.*;
-import tn.fst.shared.Models.LogisticsView;
+import tn.fst.shared.dto.LogisticsResponse;
 
 @Component
 @ProcessingGroup("logistics-projection")
@@ -59,14 +59,14 @@ public class LogisticsProjector {
 @Transactional(readOnly = true)
 public LogisticsMessages.LogisticsList handle(FindAll query) {
     return new LogisticsMessages.LogisticsList(
-        repository.findAll().stream().map(LogisticsReadModel::view).toList()
+        repository.findAll().stream().map(LogisticsMapper::toResponse).toList()
     );
 }
 
   @QueryHandler
   @Transactional(readOnly = true)
-  public LogisticsView handle(FindOne query) {
-    return repository.findById(query.id()).map(LogisticsReadModel::view).orElse(null);
+  public LogisticsResponse handle(FindOne query) {
+    return repository.findById(query.id()).map(LogisticsMapper::toResponse).orElse(null);
   }
 
   private LogisticsReadModel required(String id) {

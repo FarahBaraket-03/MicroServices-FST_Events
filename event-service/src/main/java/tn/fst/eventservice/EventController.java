@@ -8,7 +8,7 @@ import java.util.List;
 import org.springframework.http.HttpStatus;
 import org.springframework.web.bind.annotation.*;
 import org.springframework.web.server.ResponseStatusException;
-import tn.fst.shared.Models.*;
+import tn.fst.shared.dto.*;
 
 @RestController
 public class EventController {
@@ -19,23 +19,23 @@ public class EventController {
   }
 
   @GetMapping("/events")
-  public List<EventView> all() {
+  public List<EventResponse> all() {
     return service.all();
   }
 
   @GetMapping("/events/{id}")
-  public EventView get(@PathVariable Long id) {
+  public EventResponse get(@PathVariable Long id) {
     return service.get(id);
   }
 
   @PostMapping("/events")
   @ResponseStatus(HttpStatus.CREATED)
-  public EventView create(@Valid @RequestBody EventInput input) {
+  public EventResponse create(@Valid @RequestBody EventRequest input) {
     return service.create(input);
   }
 
   @PutMapping("/events/{id}")
-  public EventView update(@PathVariable Long id, @Valid @RequestBody EventInput input) {
+  public EventResponse update(@PathVariable Long id, @Valid @RequestBody EventRequest input) {
     return service.update(id, input);
   }
 
@@ -47,7 +47,7 @@ public class EventController {
 
   @GetMapping("/event-stats")
   @RateLimiter(name = "eventApi", fallbackMethod = "limitedStats")
-  public List<EventStats> stats(
+  public List<EventStatsResponse> stats(
       @RequestParam(required = false) LocalDate from,
       @RequestParam(required = false) LocalDate to) {
     return service.stats(from, to);
@@ -55,25 +55,25 @@ public class EventController {
 
   @GetMapping("/event-stats/{id}")
   @RateLimiter(name = "eventApi", fallbackMethod = "limitedOne")
-  public EventStats one(@PathVariable Long id) {
+  public EventStatsResponse one(@PathVariable Long id) {
     return service.stats(id);
   }
 
   @GetMapping("/event-stats/summary")
   @RateLimiter(name = "eventApi", fallbackMethod = "limitedSummary")
-  public GlobalStats summary() {
+  public GlobalStatsResponse summary() {
     return service.summary();
   }
 
-  public List<EventStats> limitedStats(LocalDate from, LocalDate to, RequestNotPermitted error) {
+  public List<EventStatsResponse> limitedStats(LocalDate from, LocalDate to, RequestNotPermitted error) {
     throw limit();
   }
 
-  public EventStats limitedOne(Long id, RequestNotPermitted error) {
+  public EventStatsResponse limitedOne(Long id, RequestNotPermitted error) {
     throw limit();
   }
 
-  public GlobalStats limitedSummary(RequestNotPermitted error) {
+  public GlobalStatsResponse limitedSummary(RequestNotPermitted error) {
     throw limit();
   }
 

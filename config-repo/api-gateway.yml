@@ -12,21 +12,53 @@ spring:
                 - Path=/api/participants,/api/participants/**
               filters:
                 - StripPrefix=1
+                - name: CircuitBreaker
+                  args:
+                    name: participantRoute
+                    fallbackUri: forward:/fallback/participant-service
             - id: logistics
               uri: lb://logistics-service
               predicates:
                 - Path=/api/logistics,/api/logistics/**
               filters:
                 - StripPrefix=1
+                - name: CircuitBreaker
+                  args:
+                    name: logisticsRoute
+                    fallbackUri: forward:/fallback/logistics-service
             - id: events
               uri: lb://event-service
               predicates:
                 - Path=/api/events,/api/events/**,/api/event-stats,/api/event-stats/**
               filters:
                 - StripPrefix=1
+                - name: CircuitBreaker
+                  args:
+                    name: eventRoute
+                    fallbackUri: forward:/fallback/event-service
             - id: participant-instance-demo
               uri: lb://participant-service
               predicates:
                 - Path=/api/demo/participant-instance
               filters:
                 - SetPath=/internal/instance
+            - id: resilience-state
+              uri: lb://event-service
+              predicates:
+                - Path=/api/resilience/circuitbreakers
+              filters:
+                - SetPath=/actuator/circuitbreakers
+resilience4j:
+  circuitbreaker:
+    configs:
+      default:
+        slidingWindowSize: 10
+        minimumNumberOfCalls: 5
+        failureRateThreshold: 50
+        waitDurationInOpenState: 10s
+        permittedNumberOfCallsInHalfOpenState: 2
+  timelimiter:
+    configs:
+      default:
+        # Above the worst Event Service path (3 attempts x 5 s read timeout + 2 x 500 ms).
+        timeoutDuration: 25s

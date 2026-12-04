@@ -57,7 +57,7 @@ class LogisticsApiIntegrationTest {
           .andExpect(status().isOk());
     }
     var stream = store.readEvents("planning-projector");
-    var change = (tn.fst.shared.Models.BookingChange) stream.next().getPayload();
+    var change = (tn.fst.shared.dto.BookingChange) stream.next().getPayload();
     org.junit.jupiter.api.Assertions.assertEquals(12L, change.eventId());
     org.junit.jupiter.api.Assertions.assertFalse(stream.hasNext());
   }

@@ -3,7 +3,7 @@ package tn.fst.logisticsservice;
 import org.axonframework.eventhandling.GenericDomainEventMessage;
 import org.axonframework.eventsourcing.eventstore.EventStore;
 import org.springframework.web.bind.annotation.*;
-import tn.fst.shared.Models.BookingChange;
+import tn.fst.shared.dto.BookingChange;
 
 // A separate stream keeps dated assignments distinct from the resource's manual state.
 // Both active and deleted resources retain a searchable planning history.

@@ -1,7 +1,7 @@
 package tn.fst.participantservice;
 
 import jakarta.persistence.*;
-import tn.fst.shared.Models.*;
+import tn.fst.shared.dto.Tache;
 
 @Entity
 @Table(name = "participants")
@@ -19,14 +19,4 @@ public class Participant {
   @Enumerated(EnumType.STRING)
   @Column(nullable = false)
   public Tache tache;
-
-  public ParticipantView view() {
-    return new ParticipantView(id, nom, prenom, tache);
-  }
-
-  public void update(ParticipantInput input) {
-    nom = input.nom().trim();
-    prenom = input.prenom().trim();
-    tache = input.tache();
-  }
 }

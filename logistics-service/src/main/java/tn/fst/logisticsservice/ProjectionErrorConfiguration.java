@@ -12,5 +12,6 @@ public class ProjectionErrorConfiguration {
   public void configure(EventProcessingConfigurer configurer) {
     configurer.registerListenerInvocationErrorHandler(
         "logistics-projection", configuration -> PropagatingErrorHandler.instance());
+    configurer.registerSubscribingEventProcessor(LogisticsMetrics.GROUP);
   }
 }

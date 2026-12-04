@@ -13,12 +13,13 @@ pipeline {
  }
  stages {
   stage('Checkout') { steps { checkout scm } }
+  // install runs verify, which writes each module's JaCoCo XML report read by SonarQube.
   stage('Build and test') { steps { sh 'mvn -B -ntp clean install' } }
   stage('SonarQube') {
    when { expression { params.RUN_SONAR } }
    steps {
     withCredentials([string(credentialsId: 'sonar-token', variable: 'SONAR_TOKEN')]) {
-     sh 'mvn -B -ntp org.sonarsource.scanner.maven:sonar-maven-plugin:3.11.0.3922:sonar -Dsonar.projectKey=FSTevents-microservices -Dsonar.qualitygate.wait=true'
+     sh 'mvn -B -ntp org.sonarsource.scanner.maven:sonar-maven-plugin:sonar -Dsonar.projectKey=FSTevents-microservices -Dsonar.qualitygate.wait=true'
     }
    }
   }
