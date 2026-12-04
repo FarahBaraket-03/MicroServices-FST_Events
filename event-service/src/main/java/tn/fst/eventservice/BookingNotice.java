@@ -11,7 +11,8 @@ public class BookingNotice {
   String operationId;
   Long eventId;
   String resourceId;
-  LocalDate startDate, endDate;
+  LocalDate startDate;
+  LocalDate endDate;
   boolean assigned;
 
   protected BookingNotice() {}

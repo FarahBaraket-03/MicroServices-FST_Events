@@ -15,6 +15,11 @@ import tn.fst.shared.dto.*;
 @RestController
 @RequestMapping("/logistics")
 public class LogisticsController {
+  // Rule codes set by LogisticsAggregate.
+  private static final String RESERVED_DELETE_CONFLICT = "RESERVED_DELETE_CONFLICT";
+  private static final String RESERVATION_STATE_CONFLICT = "RESERVATION_STATE_CONFLICT";
+  private static final String RELEASE_BEFORE_DELETE = "Libérez la ressource avant de la supprimer.";
+
   private final CommandGateway commands;
   private final QueryGateway queries;
 
@@ -77,8 +82,8 @@ public List<LogisticsResponse> all() {
   private void send(Object command) {
     try {
       Object outcome = commands.send(command).get(5, TimeUnit.SECONDS);
-      if ("RESERVED_DELETE_CONFLICT".equals(outcome))
-        throw new ResponseStatusException(HttpStatus.CONFLICT, "Libérez la ressource avant de la supprimer.");
+      if (RESERVED_DELETE_CONFLICT.equals(outcome))
+        throw new ResponseStatusException(HttpStatus.CONFLICT, RELEASE_BEFORE_DELETE);
     } catch (java.util.concurrent.TimeoutException e) {
       throw new ResponseStatusException(
           HttpStatus.GATEWAY_TIMEOUT,
@@ -98,12 +103,12 @@ public List<LogisticsResponse> all() {
     if (cause instanceof org.axonframework.modelling.command.AggregateNotFoundException)
       return new ResponseStatusException(HttpStatus.NOT_FOUND, "Resource not found", e);
     Object detail = businessRule(cause);
-    if ("RESERVATION_STATE_CONFLICT".equals(detail))
+    if (RESERVATION_STATE_CONFLICT.equals(detail))
       return new ResponseStatusException(HttpStatus.CONFLICT,
           "La ressource est déjà dans cet état de réservation.", e);
-    if ("RESERVED_DELETE_CONFLICT".equals(detail))
+    if (RESERVED_DELETE_CONFLICT.equals(detail))
       return new ResponseStatusException(HttpStatus.CONFLICT,
-          "Libérez la ressource avant de la supprimer.", e);
+          RELEASE_BEFORE_DELETE, e);
     if (cause instanceof IllegalArgumentException)
       return new ResponseStatusException(HttpStatus.CONFLICT, cause.getMessage(), e);
     return new ResponseStatusException(
@@ -115,7 +120,7 @@ public List<LogisticsResponse> all() {
     for (Throwable f = cause; f != null; f = f.getCause())
       if (f instanceof org.axonframework.commandhandling.CommandExecutionException commandFailure) {
         Object detail = commandFailure.getDetails().orElse(null);
-        if ("RESERVATION_STATE_CONFLICT".equals(detail) || "RESERVED_DELETE_CONFLICT".equals(detail))
+        if (RESERVATION_STATE_CONFLICT.equals(detail) || RESERVED_DELETE_CONFLICT.equals(detail))
           return detail;
       }
     return null;
