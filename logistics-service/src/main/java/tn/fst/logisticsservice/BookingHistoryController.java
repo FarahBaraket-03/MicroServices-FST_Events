@@ -14,7 +14,7 @@ public class BookingHistoryController {
   public BookingHistoryController(EventStore store) { this.store = store; }
 
   @PostMapping("/internal/booking-history")
-  public void record(@RequestBody BookingChange change) {
+  public void recordBooking(@RequestBody BookingChange change) {
     String stream = "planning-" + change.resourceId();
     var history = store.readEvents(stream);
     long sequence = 0;

@@ -202,14 +202,18 @@ def live():
         r = dict(zip(PROBES, pool.map(probe, PROBES.values())))
     def status(body):
         return 'OFFLINE' if body is None else body.get('status', 'UNKNOWN')
-    logistics = r['logistics'] or {}
-    components = logistics.get('components', {})
-    nodes = {k: status(r[k]) for k in ('gateway', 'event', 'participant', 'participant2')}
-    # A reachable Logistics app is UP even when its MySQL read model is down.
-    nodes['logistics'] = 'OFFLINE' if r['logistics'] is None else 'UP'
-    nodes['mysql'] = components.get('db', {}).get('status', 'UNKNOWN') if r['logistics'] else 'UNKNOWN'
+    def db(body):
+        return (body or {}).get('components', {}).get('db', {}).get('status', 'UNKNOWN')
+    nodes = {'gateway': status(r['gateway']), 'participant2': status(r['participant2'])}
+    # A reachable app is shown UP even when its own MySQL is down: the database gets its own node.
+    for app in ('event', 'participant', 'logistics'):
+        nodes[app] = 'OFFLINE' if r[app] is None else 'UP'
+    nodes['mysqlEvent'] = db(r['event'])
+    nodes['mysqlParticipant'] = db(r['participant'])
+    nodes['mysql'] = db(r['logistics'])
+    components = (r['logistics'] or {}).get('components', {})
     axon = components.get('axonServer') or components.get('axon') or {}
-    nodes['axon'] = axon.get('status', 'UNKNOWN') if r['logistics'] else 'UNKNOWN'
+    nodes['axon'] = axon.get('status', 'UNKNOWN')
     breakers = {k: v.get('state') for k, v in (r['breakers'] or {}).get('circuitBreakers', {}).items()}
     return dict(nodes=nodes, breakers=breakers)
 

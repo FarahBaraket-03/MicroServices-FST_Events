@@ -57,8 +57,10 @@ class EventBookingTest {
     var first = service.create(input("chairs", 1, 3));
     service.update(first.idEvent(), input("chairs", 1, 3));
     var second = service.create(input("chairs", 4, 6));
+    Long secondId = second.idEvent();
+    var overlapping = input("chairs", 3, 6);
     var conflict = assertThrows(ResponseStatusException.class,
-        () -> service.update(second.idEvent(), input("chairs", 3, 6)));
+        () -> service.update(secondId, overlapping));
     assertEquals(409, conflict.getStatusCode().value());
     service.delete(first.idEvent());
     service.update(second.idEvent(), input("chairs", 3, 6));

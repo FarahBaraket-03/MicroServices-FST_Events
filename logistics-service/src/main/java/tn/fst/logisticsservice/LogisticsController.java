@@ -88,24 +88,36 @@ public List<LogisticsResponse> all() {
       Thread.currentThread().interrupt();
       throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE, "Command interrupted", e);
     } catch (java.util.concurrent.ExecutionException e) {
-      Throwable cause = e.getCause();
-      if (cause instanceof org.axonframework.modelling.command.AggregateNotFoundException)
-        throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Resource not found", e);
-      for (Throwable failure = cause; failure != null; failure = failure.getCause()) {
-        if (failure instanceof org.axonframework.commandhandling.CommandExecutionException commandFailure) {
-          Object detail = commandFailure.getDetails().orElse(null);
-          if ("RESERVATION_STATE_CONFLICT".equals(detail))
-            throw new ResponseStatusException(HttpStatus.CONFLICT,
-                "La ressource est déjà dans cet état de réservation.", e);
-          if ("RESERVED_DELETE_CONFLICT".equals(detail))
-            throw new ResponseStatusException(HttpStatus.CONFLICT,
-                "Libérez la ressource avant de la supprimer.", e);
-        }
-      }
-      if (cause instanceof IllegalArgumentException)
-        throw new ResponseStatusException(HttpStatus.CONFLICT, cause.getMessage(), e);
-      throw new ResponseStatusException(
-          HttpStatus.SERVICE_UNAVAILABLE, "Command failed; inspect Axon and database health", e);
+      throw failure(e);
     }
+  }
+
+  /** Maps a failed command to the HTTP status the client should see. */
+  private static ResponseStatusException failure(java.util.concurrent.ExecutionException e) {
+    Throwable cause = e.getCause();
+    if (cause instanceof org.axonframework.modelling.command.AggregateNotFoundException)
+      return new ResponseStatusException(HttpStatus.NOT_FOUND, "Resource not found", e);
+    Object detail = businessRule(cause);
+    if ("RESERVATION_STATE_CONFLICT".equals(detail))
+      return new ResponseStatusException(HttpStatus.CONFLICT,
+          "La ressource est déjà dans cet état de réservation.", e);
+    if ("RESERVED_DELETE_CONFLICT".equals(detail))
+      return new ResponseStatusException(HttpStatus.CONFLICT,
+          "Libérez la ressource avant de la supprimer.", e);
+    if (cause instanceof IllegalArgumentException)
+      return new ResponseStatusException(HttpStatus.CONFLICT, cause.getMessage(), e);
+    return new ResponseStatusException(
+        HttpStatus.SERVICE_UNAVAILABLE, "Command failed; inspect Axon and database health", e);
+  }
+
+  /** Rule code set by the aggregate; Axon Server may wrap it several levels deep. */
+  private static Object businessRule(Throwable cause) {
+    for (Throwable f = cause; f != null; f = f.getCause())
+      if (f instanceof org.axonframework.commandhandling.CommandExecutionException commandFailure) {
+        Object detail = commandFailure.getDetails().orElse(null);
+        if ("RESERVATION_STATE_CONFLICT".equals(detail) || "RESERVED_DELETE_CONFLICT".equals(detail))
+          return detail;
+      }
+    return null;
   }
 }

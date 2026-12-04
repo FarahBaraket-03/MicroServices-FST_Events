@@ -14,11 +14,14 @@ crée une fois les données métier. Si vous avez supprimé cet événement, ex�
 scripts/smoke.ps1 pour enregistrer de nouveaux identifiants. CQRS utilise une
 ressource temporaire distincte. Le test du débit peut dépendre du timing.
 
-En haut de la console, « Architecture en direct » sonde les Actuator toutes les
-2 s : chaque composant passe au rouge quand il tombe, le composant visé par le
-scénario est entouré (« ciblé ») et les circuit breakers affichent leur état.
-Chaque panne montre ses phases (Avant → Panne → Effet → Restauration → Rétabli)
-et chaque étape résume HTTP, coût, degraded, durée et compteurs Micrometer.
+Parcourez les scénarios avec Précédent / Suivant (ou les flèches ← →) : un clic
+présente le scénario sans rien lancer ; « Lancer » l'exécute.
+« Ce qui se passe » explique en une phrase la phase en cours (Avant → Panne →
+Effet → Restauration → Rétabli) et indique le code concerné.
+« Architecture en direct » sonde les Actuator toutes les 2 s. Les requêtes
+circulent sur les liens : elles s'arrêtent sur ✕ quand une dépendance tombe,
+ralentissent (6 s) pour la latence, et disparaissent quand le circuit est OPEN.
+Les preuves HTTP restent repliées en bas de page.
 
 Pendant la présentation, gardez le lanceur ouvert. Les résultats sont conservés
 à l’écran jusqu’au prochain lancement d’un scénario. Ouvrez Grafana pour les
