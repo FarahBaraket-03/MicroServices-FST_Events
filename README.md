@@ -34,6 +34,24 @@ Each requirement of the DS points to the code that implements it and to the plac
 
 The service boundaries follow three responsibilities. Participant manages people and their tasks, Logistics owns equipment and reservation rules, and Event owns the schedule and associations between them. Infrastructure services supply configuration, discovery and routing.
 
+![FST Events architecture: clients, Gateway, Spring Cloud platform, business services, data stores, observability and CI/CD](docs/images/architecture.png)
+
+### Where to read the code
+
+| Concept | Code | What it does |
+| --- | --- | --- |
+| Load balancing at the edge | [api-gateway.yml#L10](config-repo/api-gateway.yml#L10), [#L20](config-repo/api-gateway.yml#L20), [#L30](config-repo/api-gateway.yml#L30) | `uri: lb://<service>`: the Gateway asks Eureka for the instances and Spring Cloud LoadBalancer picks one (round robin). |
+| Load balancing between services | [ParticipantClient.java#L8](event-service/src/main/java/tn/fst/eventservice/ParticipantClient.java#L8), [LogisticsClient.java#L8](event-service/src/main/java/tn/fst/eventservice/LogisticsClient.java#L8), [@EnableFeignClients](event-service/src/main/java/tn/fst/eventservice/EventServiceApplication.java#L11) | `@FeignClient(name = "participant-service")` has no URL, so each call is resolved by name and balanced across the instances. |
+| The second instance | [compose.yml#L303](compose.yml#L303), [InstanceController.java#L15](participant-service/src/main/java/tn/fst/participantservice/InstanceController.java#L15), [load-balance.ps1](scripts/load-balance.ps1) | `participant-service-2` registers under the same name; `/internal/instance` answers with the instance id so the alternation is visible. |
+| Micrometer timer + span | [EventService.java#L127](event-service/src/main/java/tn/fst/eventservice/EventService.java#L127), [#L144](event-service/src/main/java/tn/fst/eventservice/EventService.java#L144), [#L153](event-service/src/main/java/tn/fst/eventservice/EventService.java#L153) | `@Observed(name = "events.stats")` records a timer in Prometheus and a span in Zipkin. |
+| Micrometer counters | [EventService.java#L51](event-service/src/main/java/tn/fst/eventservice/EventService.java#L51), [#L214](event-service/src/main/java/tn/fst/eventservice/EventService.java#L214), [RemoteCatalogService.java#L97](event-service/src/main/java/tn/fst/eventservice/RemoteCatalogService.java#L97) | `events.created`, `events.stats.degraded{dependency}`, `events.fallback{dependency,reason}`. |
+| Micrometer on the CQRS side | [LogisticsMetrics.java#L23](logistics-service/src/main/java/tn/fst/logisticsservice/LogisticsMetrics.java#L23), [#L28](logistics-service/src/main/java/tn/fst/logisticsservice/LogisticsMetrics.java#L28) | Gauge `logistics.reserved` and counter `logistics.events{type}`, fed by Axon events. |
+| Aggregate (CQRS) | [LogisticsAggregate.java#L12](logistics-service/src/main/java/tn/fst/logisticsservice/LogisticsAggregate.java#L12) | `@Aggregate` with `@AggregateIdentifier`. |
+| Commands → events | [LogisticsAggregate.java#L20](logistics-service/src/main/java/tn/fst/logisticsservice/LogisticsAggregate.java#L20), [#L46](logistics-service/src/main/java/tn/fst/logisticsservice/LogisticsAggregate.java#L46) | `@CommandHandler` checks the business rule, then `apply(...)` emits the event (e.g. `DeletionRefused` when the resource is reserved). |
+| State rebuilt from events | [LogisticsAggregate.java#L57](logistics-service/src/main/java/tn/fst/logisticsservice/LogisticsAggregate.java#L57) | `@EventSourcingHandler` replays the event store in Axon Server. |
+| Projection and queries | [LogisticsProjector.java#L21](logistics-service/src/main/java/tn/fst/logisticsservice/LogisticsProjector.java#L21), [#L58](logistics-service/src/main/java/tn/fst/logisticsservice/LogisticsProjector.java#L58) | `@EventHandler` writes the MySQL read model; `@QueryHandler` answers the reads. |
+| Resilience4j on Feign calls | [RemoteCatalogService.java#L38](event-service/src/main/java/tn/fst/eventservice/RemoteCatalogService.java#L38), [#L85](event-service/src/main/java/tn/fst/eventservice/RemoteCatalogService.java#L85) | `@Retry` + `@CircuitBreaker`, fallback to the cached copy. |
+
 ```mermaid
 flowchart TD
     UI["Angular or Postman"] --> G["API Gateway"]
